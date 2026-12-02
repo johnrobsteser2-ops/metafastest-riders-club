@@ -145,7 +145,7 @@ function loadPersistentState() {
 
 // Reset data to defaults
 function resetAppToDefaults() {
-    if (confirm('Reset all DApp data and test balances to clean initial state?')) {
+    if (confirm('Reset all DApp data and balances to clean initial state?')) {
         localStorage.removeItem(STORAGE_KEY);
         state = JSON.parse(JSON.stringify(DEFAULT_STATE));
         updateAllViews();
@@ -257,7 +257,8 @@ function connectManualWalletAddress() {
     let address = input ? input.value.trim() : '';
 
     if (!address) {
-        address = '0x71C8395B24d1aB55a29796BE4837b7E09a1FB923';
+        showToast('Please enter your wallet address (0x...) or use MetaMask to connect.', 'warning');
+        return;
     } else if (!/^0x[a-fA-F0-9]{40}$/.test(address)) {
         showToast('⚠️ Please enter a valid 42-character EVM wallet address (0x...)', 'warning');
         return;
@@ -417,7 +418,7 @@ async function connectWeb3Wallet() {
         state.userProfile.sponsor = sponsorInput.value.trim();
     }
 
-    if (typeof window.ethereum !== 'undefined' && !window.location.search.includes('mock=true')) {
+    if (typeof window.ethereum !== 'undefined') {
         try {
             showToast('Connecting Web3 Wallet...', 'info');
             const requestPromise = window.ethereum.request({ method: 'eth_requestAccounts' });
@@ -445,15 +446,9 @@ async function connectWeb3Wallet() {
         }
     }
 
-    // Default Web3 wallet connection session
-    if (!state.walletAddress || state.walletAddress === '0x0000000000000000000000000000000000000000') {
-        state.walletAddress = '0x71C8395B24d1aB55a29796BE4837b7E09a1FB923';
-    }
-    state.connected = true;
-    syncUserProfileWalletState();
-    savePersistentState();
-    showAppDashboard();
-    showToast(`🚀 Web3 Wallet Connected: ${shortenAddress(state.walletAddress)}`, 'success');
+    // No MetaMask detected and no saved session — require real wallet
+    showToast('⚠️ No Web3 wallet detected. Please install MetaMask or enter your wallet address manually.', 'warning');
+    return;
 }
 
 // ==========================================================
@@ -584,19 +579,18 @@ function openDepositModal() {
 
 function confirmDeposit() {
     const input = document.getElementById('input-deposit-amount');
-    const amount = parseFloat(input.value) || 0;
+    const amount = parseFloat(input ? input.value : 0) || 0;
     if (amount < 10) {
         showToast('Please enter a valid deposit amount (Minimum 10 USDT).', 'warning');
         return;
     }
 
-    state.usdtBalance += amount;
-    logTransaction('Deposit', 'USDT Web3 Deposit (BEP-20)', `+${amount.toFixed(2)} USDT`, 'Completed');
+    logTransaction('Deposit', `USDT Deposit Request — ${amount.toFixed(2)} USDT`, `+${amount.toFixed(2)} USDT (Pending)`, 'Pending');
     savePersistentState();
     updateAllViews();
     closeModal('modal-deposit');
     if (input) input.value = '';
-    showToast(`✅ Web3 Deposit of $${amount.toFixed(2)} USDT confirmed on BNB Chain!`, 'success');
+    showToast(`📤 Deposit of $${amount.toFixed(2)} USDT initiated. Send USDT (BEP-20) to the platform treasury address. Your balance will be credited after blockchain confirmation.`, 'info');
 }
 
 function openWithdrawModal() {
@@ -849,11 +843,11 @@ function saveUserProfile() {
 }
 
 function submitKYCVerification() {
-    state.userProfile.kycStatus = 'Verified';
+    state.userProfile.kycStatus = 'Pending';
     savePersistentState();
     updateAllViews();
     closeModal('modal-kyc');
-    showToast('✅ Identity & KYC Verification documents approved!', 'success');
+    showToast('📋 KYC documents submitted! Your identity verification is under review. This may take 24–48 hours.', 'info');
 }
 
 // ==========================================================
@@ -1215,23 +1209,15 @@ function enterCyberRace(nftId) {
             basePrize = Math.floor(3 * tierMultiplier);
         }
 
-        if (typeof horse.totalEarnedMhr === 'number') {
-            horse.totalEarnedMhr += basePrize;
-        } else {
-            horse.totalEarnedMhr = (parseFloat(horse.totalEarnedMhr) || 0) + basePrize;
-        }
-
-        state.mhrBalance += basePrize;
-        state.totalEarnings += (basePrize * state.mhrPriceUsdt);
-
-        logTransaction('Race Win', `Cyber-Derby ${place} (${horse.name})`, `+${basePrize} MFHRC`, 'Completed');
+        // Race prizes are settled on-chain — only record as pending, don't credit local balance
+        logTransaction('Race Result', `Cyber-Derby ${place} (${horse.name})`, `+${basePrize} MFHRC (Pending)`, 'Pending');
         savePersistentState();
         updateAllViews();
 
         if (place.includes('1st')) {
-            showToast(`🏆 VICTORY! ${horse.name} finished ${place}! Won +${basePrize} MFHRC prize tokens!`, 'success');
+            showToast(`🏆 VICTORY! ${horse.name} finished ${place}! +${basePrize} MFHRC race prize — pending on-chain settlement.`, 'success');
         } else {
-            showToast(`🏁 ${horse.name} finished ${place}! Won +${basePrize} MFHRC tournament tokens.`, 'info');
+            showToast(`🏁 ${horse.name} finished ${place}! +${basePrize} MFHRC race prize — pending on-chain settlement.`, 'info');
         }
 
         raceInProgress = false;
@@ -1333,9 +1319,10 @@ function renderTransactionsView(filterType = 'all') {
             </td>
             <td><span class="badge-pill badge-${tx.status === 'Completed' ? 'success' : 'warning'}">${tx.status}</span></td>
             <td>
-                <a href="${tx.explorer}" target="_blank" style="color: var(--gold-primary); text-decoration: none; font-size: 12px;">
-                    ${shortenAddress(tx.txHash)} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 10px;"></i>
-                </a>
+                ${tx.txHash && tx.txHash !== 'Pending' && tx.explorer !== '#'
+                    ? `<a href="${tx.explorer}" target="_blank" style="color: var(--gold-primary); text-decoration: none; font-size: 12px;">${shortenAddress(tx.txHash)} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 10px;"></i></a>`
+                    : `<span style="color: var(--text-muted); font-size: 12px;">Pending</span>`
+                }
             </td>
             <td style="color: var(--text-muted); font-size: 12px;">${tx.timestamp}</td>
         </tr>
@@ -1444,11 +1431,8 @@ function adminProcessRequest(reqId) {
 // 7. UTILITY FUNCTIONS & HELPERS
 // ==========================================================
 
-function logTransaction(type, title, amount, status = 'Completed') {
+function logTransaction(type, title, amount, status = 'Completed', txHash = '') {
     const txId = `TX-${Math.floor(1000 + Math.random() * 9000)}`;
-    const randomHex = Array.from({length: 64}, () => Math.floor(Math.random()*16).toString(16)).join('');
-    const txHash = `0x${randomHex}`;
-    
     const now = new Date();
     const dateStr = now.toISOString().replace('T', ' ').substring(0, 16);
 
@@ -1459,8 +1443,8 @@ function logTransaction(type, title, amount, status = 'Completed') {
         amount: amount,
         status: status,
         timestamp: dateStr,
-        txHash: txHash,
-        explorer: `https://bscscan.com/tx/${txHash.substring(0, 10)}`
+        txHash: txHash || 'Pending',
+        explorer: txHash ? `https://bscscan.com/tx/${txHash}` : '#'
     });
 
     if (state.transactions.length > 50) state.transactions.pop();
